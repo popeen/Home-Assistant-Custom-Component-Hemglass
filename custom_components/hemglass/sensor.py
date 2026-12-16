@@ -4,6 +4,7 @@ from datetime import timedelta
 from urllib import request
 from datetime import datetime
 from pytz import timezone
+from aiohttp import ClientError
 import voluptuous as vol
 import homeassistant.helpers.config_validation as cv
 
@@ -16,7 +17,7 @@ from homeassistant.helpers.entity import Entity
 from homeassistant.util import Throttle
 
 
-DOMAIN = "hemglass"
+from . import DOMAIN, get_nearest_stop
 
 CONF_LAT = "latitude"
 CONF_LONG = "longitude"
@@ -44,19 +45,6 @@ async def async_setup_entry(hass, config_entry, async_add_entities):
     routeId = config[3]
 
     async_add_entities([HemglassSensor(name, float(latitude), float(longitude)),HemglassTruckSensor((name + " Truck"), str(routeId))], update_before_add=True)
-
-async def get_nearest_stop(session, latitude, longitude):    
-
-    searchRange = 10 * 0.008999
-    minLat = float(latitude) - searchRange
-    maxLat = float(latitude) + searchRange
-    minLong = float(longitude) - searchRange
-    maxLong = float(longitude) + searchRange
-
-    url = "https://hg-be-iceman-prod-cmb0g2c9g6fqadgs.swedencentral-01.azurewebsites.net/api/tracker/getNearestStops?minLong=" + str(minLong) + "&minLat=" + str(minLat) + "&maxLong=" + str(maxLong) + "&maxLat=" + str(maxLat) + "&limit=1"
-    async with session.get(url) as resp:
-        data = await resp.json()
-        return replace_nulls_with_empty_string(data['data'][0])
 
 async def get_sales_info(session, stopId):
     url = "https://hg-be-iceman-prod-cmb0g2c9g6fqadgs.swedencentral-01.azurewebsites.net/api/tracker/getSalesInfoByStop?stopId=" + str(stopId)
@@ -141,6 +129,7 @@ class HemglassSensor(Entity):
 
         self._state = None
         self._attr_routeId = None
+        self._attr_stopLat = None
         self._name = sensor_name
         self._homeLat = sensor_home_latitude
         self._homeLong = sensor_home_longitude
@@ -196,12 +185,27 @@ class HemglassSensor(Entity):
         """Get the latest data and updates the states."""
         session = async_get_clientsession(self.hass)
 
-        nearestStop = await get_nearest_stop(session, self._homeLat, self._homeLong)
+        try:
+            stop = await get_nearest_stop(session, self._homeLat, self._homeLong)
+        except (ClientError, TimeoutError, ValueError):
+            self._attr_available = False
+            self._state = None
+            self._attr_stopLat = None
+            return
+
+        if stop is None:
+            # Successful search, but no current stop. Do not show the old visit.
+            self._attr_available = True
+            self._state = None
+            self._attr_stopLat = None
+            return
+
+        nearestStop = replace_nulls_with_empty_string(stop)
         self._attr_stopId = nearestStop['stopId']
         self._attr_stopLat = nearestStop['latitude']
         self._attr_stopLong = nearestStop['longitude']
         self._attr_nextDate = nearestStop['nextDate']
-        self._attr_nextTime = nearestStop['nextTime']
+        self._attr_nextTime = nearestStop.get('nextTime', '')
         self._attr_routeId = nearestStop['routeId']
 
         salesInfo = await get_sales_info(session, self._attr_stopId)
@@ -245,6 +249,7 @@ class HemglassSensor(Entity):
 
         nextDateSplit = (self._attr_nextDate).split("T")
         self._state = nextDateSplit[0]
+        self._attr_available = True
 
 
 class HemglassTruckSensor(Entity):
