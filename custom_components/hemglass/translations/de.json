@@ -1,0 +1,21 @@
+{
+    "config": {
+        "abort": {
+            "already_configured": "Bereits eingerichtet"
+        },
+        "error": {
+            "unknown": "Unbekannter Fehler",
+            "no_stops_found": "Keine Haltestellen in der Nähe dieser Koordinaten gefunden",
+            "invalid_coordinates": "Ungültige Koordinaten"
+        },
+        "step": {
+            "user": {
+                "data": {
+                    "latitude": "Breitengrad",
+                    "longitude": "Längengrad",
+                    "name": "Name"
+                }
+            }
+        }
+    }
+}
